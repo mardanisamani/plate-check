@@ -177,3 +177,18 @@ returns uuid language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.tonight_hot() from public;
 grant execute on function public.tonight_hot() to anon, authenticated;
+
+-- Big-screen comments: happy ones (4 or 5) and the funny "roast corner" (1).
+-- Scores of 2 and 3, and anything written as private, never appear here.
+create or replace function public.tonight_wall()
+returns table (name text, score smallint, comment text)
+language sql stable security definer set search_path = '' as $$
+  select r.name, r.score, r.comment from (
+    select d.name, v.score, v.comment, v.created_at,
+           row_number() over (partition by v.score = 1 order by v.created_at desc) as n
+    from public.tonight_votes v join public.tonight_dishes d on d.id = v.dish_id
+    where v.shared and v.score in (1, 4, 5) and btrim(v.comment) <> '' and not d.hidden
+  ) r where r.n <= 4 order by r.created_at desc
+$$;
+revoke all on function public.tonight_wall() from public;
+grant execute on function public.tonight_wall() to anon, authenticated;

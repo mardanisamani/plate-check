@@ -15,6 +15,7 @@ st.set_page_config(page_title="Plate Check", page_icon="🍽️",
 BUCKET = "tonight-photos"
 FACES = {1: "😖", 2: "😕", 3: "😐", 4: "🙂", 5: "😍"}
 LABELS = {1: "Never again", 2: "Meh", 3: "Not bad", 4: "Would eat again", 5: "Marry me"}
+ON_SCREEN = {1, 4, 5}  # comments with these scores can show on the big screen
 
 st.html("""<style>
 .block-container {padding-top: 2.5rem; max-width: 640px}
@@ -84,7 +85,7 @@ def start_commenting(dish_id):
 
 
 def comment_form(dish_id, score):
-    """Optional note for a dish. Only happy ones can go on the big screen."""
+    """Optional note for a dish. Scores of 2 and 3 stay private."""
     box, pick = f"note{dish_id}", f"pick{dish_id}"
 
     def send():
@@ -96,7 +97,7 @@ def comment_form(dish_id, score):
         if text or not score:
             row = {"dish_id": dish_id, "score": final}
             if text:
-                row |= {"comment": text, "shared": final >= 4}
+                row |= {"comment": text, "shared": final in ON_SCREEN}
             try:
                 row["user_id"] = guest_id()
                 client().table("tonight_votes").upsert(row).execute()
@@ -110,10 +111,10 @@ def comment_form(dish_id, score):
 
     if score:
         st.html(f"<b>You said: {FACES[score]} {LABELS[score]}!</b>")
-        privacy = ("It may show on the big screen, without your name." if score >= 4
+        privacy = ("It may show on the big screen, without your name." if score in ON_SCREEN
                    else "Only the owner will see it.")
     else:
-        privacy = "With a 4 or 5 it may show on the big screen, without your name. Lower scores stay private."
+        privacy = "With a 1, 4 or 5 it may show on the big screen, without your name. A 2 or 3 stays private."
     with st.form(f"form{dish_id}", border=False):
         if not score:
             st.radio("Your score", list(FACES), index=None, horizontal=True, key=pick,
@@ -266,7 +267,7 @@ def owner_comments():
             with st.container(border=True):
                 st.html(f"<div class='dish'>{FACES.get(note['score'], '')} "
                         f"{escape(note['tonight_dishes']['name'])}</div>{escape(note['comment'])}")
-                if note["shared"] and (note["score"] or 0) >= 4:
+                if note["shared"] and note["score"] in ON_SCREEN:
                     st.button("Take off the big screen", on_click=unshare,
                               args=(note["dish_id"], note["user_id"]),
                               key=f"u{note['dish_id']}{note['user_id']}")
@@ -319,7 +320,7 @@ def screen():
     """Public display: every score, for people choosing what to eat."""
     try:
         dishes = client().rpc("tonight_scores").execute().data
-        praise = client().rpc("tonight_praise").execute().data
+        wall = client().rpc("tonight_wall").execute().data
     except Exception as error:
         print("screen failed:", error)
         st.warning("Reconnecting to the kitchen…")
@@ -348,32 +349,45 @@ def screen():
         badge = f"<em>{' · '.join(titles)}</em>" if titles else ""
         rows += (f"<div class='row{' best' if king else ''}'>"
                  f"<span>{place}. {escape(dish['name'])}{badge}</span><span class='score'>{score}</span></div>")
-    quotes = "".join(
-        f"<p>{FACES[q['score']]} “{escape(q['comment'])}”<br><small>{escape(q['name'])}</small></p>"
-        for q in praise)
+    def quotes(notes, empty):
+        return "".join(
+            f"<p>{FACES[q['score']]} “{escape(q['comment'])}”<br><small>{escape(q['name'])}</small></p>"
+            for q in notes) or f"<p><small>{empty}</small></p>"
+
+    happy = quotes([q for q in wall if q["score"] >= 4], "Loved something? Scan and tell everyone.")
+    roast = quotes([q for q in wall if q["score"] == 1], "Nobody has roasted the food. Yet.")
     legend = "".join(f"<div>{FACES[n]} {n} · {LABELS[n]}</div>" for n in FACES)
     url = app_url()
     code = (f"<img alt='QR code to score the food' "
             f"src='data:image/png;base64,{base64.b64encode(qr_png(url)).decode()}'>") if url else ""
     st.html(f"""<style>
 .stApp .block-container {{max-width:none !important; padding:4.5rem 2.5rem 1rem !important}}
-.wall {{display:flex; gap:40px; flex-wrap:wrap}}
-.side {{flex:1 1 260px; max-width:340px}}
+.wall {{display:flex; gap:28px; flex-wrap:wrap}}
+.side {{flex:1 1 220px; max-width:340px}}
 .side h1 {{font-size:2.6rem; margin:0; padding:0}}
 .side img {{width:100%; max-width:280px; border-radius:16px; margin:12px 0}}
 .side p {{font-size:1.1rem; overflow-wrap:anywhere}}
-.list {{flex:3 1 320px; columns:2 340px; column-gap:24px}}
+.list {{flex:3 1 320px; columns:2 270px; column-gap:24px}}
 .row {{break-inside:avoid; display:flex; justify-content:space-between; align-items:center; gap:12px;
   padding:9px 14px; margin-bottom:8px; border-radius:12px; background:#FBEBD3; font-size:1.2rem; font-weight:600}}
 .row span:first-child {{overflow-wrap:anywhere}}
 .row.best {{background:#D6402B; color:#FFF9F0}}
 .row em {{display:block; font-style:normal; font-size:.95rem; font-weight:700}}
+.note {{border-radius:16px; padding:14px 16px; margin-bottom:16px}}
+.note h3 {{margin:0 0 6px; padding:0; font-size:1.4rem}}
+.note p {{margin:0 0 8px; font-size:1.05rem; line-height:1.3}}
+.happy {{background:#DDF3E4}}
+.roast {{background:#2B1D14; color:#FFF9F0}}
+.roast h3 {{color:#FFF9F0}}
 .legend {{font-size:1.05rem; line-height:1.6; margin-bottom:12px}}
 .score {{white-space:nowrap; text-align:right}}
 .score small {{font-weight:400; margin-left:8px}}
+@media (max-width:1500px) {{.list {{columns:2 235px; column-gap:12px}} .row {{font-size:.92rem; padding:5px 10px; margin-bottom:5px}} .row em {{font-size:.8rem}}}}
 </style><div class="wall"><div class="side"><h1>🍽️ Plate Check</h1>
-<p><b>What's good here tonight?</b> Scan to score what you tried.</p>{code}<div class="legend">{legend}</div>{quotes}</div>
-<div class="list">{rows}</div></div>""")
+<p><b>What's good here tonight?</b> Scan to score what you tried.</p>{code}<div class="legend">{legend}</div></div>
+<div class="list">{rows}</div>
+<div class="side"><div class="note happy"><h3>😍 Happy plates</h3>{happy}</div>
+<div class="note roast"><h3>😖 Roast corner</h3>{roast}</div></div></div>""")
 
 
 def missing_settings():
