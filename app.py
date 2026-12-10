@@ -1,4 +1,5 @@
 """Plate Check: what's good here tonight?"""
+import base64
 import io
 import uuid
 from html import escape
@@ -8,7 +9,9 @@ import streamlit as st
 from PIL import Image, ImageOps
 from supabase import create_client
 
-st.set_page_config(page_title="Plate Check", page_icon="🍽️", layout="centered")
+VIEW = st.query_params.get("view")
+st.set_page_config(page_title="Plate Check", page_icon="🍽️",
+                   layout="wide" if VIEW == "screen" else "centered")
 BUCKET = "tonight-photos"
 FACES = {1: "😖", 2: "😕", 3: "😐", 4: "🙂", 5: "😍"}
 
@@ -74,8 +77,8 @@ def stop_commenting():
     st.session_state.redraw = True
 
 
-def comment_form(dish_id):
-    """Optional note under the dish just scored. Only the owner can read it."""
+def comment_form(dish_id, happy):
+    """Optional note under the dish just scored. Only happy ones go on the big screen."""
     box = f"note{dish_id}"
 
     def send():
@@ -83,9 +86,9 @@ def comment_form(dish_id):
         if text:
             try:
                 uid = guest_id()
-                client().table("tonight_votes").update({"comment": text}).eq(
+                client().table("tonight_votes").update({"comment": text, "shared": happy}).eq(
                     "dish_id", dish_id).eq("user_id", uid).execute()
-                st.toast("Thanks! Your comment was sent privately.", icon="💌")
+                st.toast("Thanks for your comment!", icon="💌")
             except Exception as error:
                 print("comment failed:", error)
                 st.toast("Your comment didn't send. Please try again.", icon="⚠️")
@@ -93,7 +96,9 @@ def comment_form(dish_id):
         stop_commenting()
 
     with st.form(f"form{dish_id}", border=False):
-        st.text_area("Score saved! Want to say why? (only the owner sees this)", key=box,
+        st.text_area("💬 Add a comment (optional). " + (
+            "It may show on the big screen, without your name." if happy
+            else "Only the owner will see it."), key=box,
                      max_chars=300, height=80, placeholder="Too salty, loved the crust…")
         st.form_submit_button("Send comment", on_click=send, type="primary", width="stretch")
     st.button("No thanks", key=f"no{dish_id}", on_click=stop_commenting, width="stretch")
@@ -142,7 +147,7 @@ def board():
                               on_click=vote, args=(dish["id"], score), width="stretch",
                               type="primary" if mine.get(dish["id"]) == score else "secondary")
             if commenting == dish["id"]:
-                comment_form(dish["id"])
+                comment_form(dish["id"], mine.get(dish["id"], 0) >= 4)
 
 
 def add_dish():
@@ -206,11 +211,19 @@ def owner_login():
         st.error("That login didn't work. Check the email and password.")
 
 
+def unshare(dish_id, user_id):
+    try:
+        client().rpc("tonight_unshare", {"p_dish": dish_id, "p_user": user_id}).execute()
+    except Exception as error:
+        print("unshare failed:", error)
+        st.toast("That didn't save. Please try again.", icon="⚠️")
+
+
 @st.fragment(run_every=10)
 def owner_comments():
     try:
         notes = client().table("tonight_votes").select(
-            "score, comment, tonight_dishes(name)").not_.is_("comment", "null").order(
+            "dish_id, user_id, score, comment, shared, tonight_dishes(name)").not_.is_("comment", "null").order(
             "created_at", desc=True).limit(200).execute().data
     except Exception as error:
         print("comments failed:", error)
@@ -225,6 +238,10 @@ def owner_comments():
             with st.container(border=True):
                 st.html(f"<div class='dish'>{FACES.get(note['score'], '')} "
                         f"{escape(note['tonight_dishes']['name'])}</div>{escape(note['comment'])}")
+                if note["shared"] and (note["score"] or 0) >= 4:
+                    st.button("Take off the big screen", on_click=unshare,
+                              args=(note["dish_id"], note["user_id"]),
+                              key=f"u{note['dish_id']}{note['user_id']}")
 
 
 def owner_menu():
@@ -249,15 +266,69 @@ def owner_page():
         owner_menu()
 
 
+def app_url():
+    return (st.context.url or "").split("?")[0]
+
+
+def qr_png(url):
+    picture = io.BytesIO()
+    qrcode.make(url).save(picture, "PNG")
+    return picture.getvalue()
+
+
 def share():
-    url = (st.context.url or "").split("?")[0]
+    url = app_url()
     if not url:
         return
     with st.expander("📱 Share with the room"):
-        picture = io.BytesIO()
-        qrcode.make(url).save(picture, "PNG")
-        st.image(picture.getvalue(), width=260)
+        st.image(qr_png(url), width=260)
         st.code(url, language=None)
+        st.link_button("📺 Open the big screen", f"{url}?view=screen", width="stretch")
+
+
+@st.fragment(run_every=5)
+def screen():
+    """Public display: every score, for people choosing what to eat."""
+    try:
+        dishes = client().rpc("tonight_scores").execute().data
+        praise = client().rpc("tonight_praise").execute().data
+    except Exception as error:
+        print("screen failed:", error)
+        st.warning("Reconnecting to the kitchen…")
+        return
+    rows = ""
+    for place, dish in enumerate(dishes, 1):
+        if dish["votes"]:
+            face = FACES[min(5, max(1, int(dish["average"] + 0.5)))]
+            people = "1 score" if dish["votes"] == 1 else f"{dish['votes']} scores"
+            score = f"<b>{face} {dish['average']:.1f}</b><small>{people}</small>"
+        else:
+            score = "<small>No scores yet</small>"
+        rows += (f"<div class='row{' best' if place == 1 and dish['votes'] else ''}'>"
+                 f"<span>{place}. {escape(dish['name'])}</span><span class='score'>{score}</span></div>")
+    quotes = "".join(
+        f"<p>{FACES[q['score']]} “{escape(q['comment'])}”<br><small>{escape(q['name'])}</small></p>"
+        for q in praise)
+    url = app_url()
+    code = (f"<img alt='QR code to score the food' "
+            f"src='data:image/png;base64,{base64.b64encode(qr_png(url)).decode()}'>") if url else ""
+    st.html(f"""<style>
+.stApp .block-container {{max-width:none !important; padding:4.5rem 2.5rem 1rem !important}}
+.wall {{display:flex; gap:40px; flex-wrap:wrap}}
+.side {{flex:1 1 260px; max-width:340px}}
+.side h1 {{font-size:2.6rem; margin:0; padding:0}}
+.side img {{width:100%; max-width:280px; border-radius:16px; margin:12px 0}}
+.side p {{font-size:1.1rem; overflow-wrap:anywhere}}
+.list {{flex:3 1 320px; columns:2 340px; column-gap:24px}}
+.row {{break-inside:avoid; display:flex; justify-content:space-between; align-items:center; gap:12px;
+  padding:9px 14px; margin-bottom:8px; border-radius:12px; background:#FBEBD3; font-size:1.2rem; font-weight:600}}
+.row span:first-child {{overflow-wrap:anywhere}}
+.row.best {{background:#D6402B; color:#FFF9F0}}
+.score {{white-space:nowrap; text-align:right}}
+.score small {{font-weight:400; margin-left:8px}}
+</style><div class="wall"><div class="side"><h1>🍽️ Plate Check</h1>
+<p><b>What's good here tonight?</b> Scan to score what you tried.</p>{code}{quotes}</div>
+<div class="list">{rows}</div></div>""")
 
 
 def missing_settings():
@@ -272,11 +343,13 @@ missing = missing_settings()
 if missing:
     st.error("Setup needed in Streamlit Secrets. Missing: " + ", ".join(missing))
     st.stop()
-if st.query_params.get("view") == "owner":
+if VIEW == "owner":
     owner_page()
+elif VIEW == "screen":
+    screen()
 else:
     st.title("🍽️ Plate Check")
-    st.markdown("**What's good here tonight?** Score what you tried from 1 to 5. The best rises to the top.")
+    st.markdown("**What's good here tonight?** Tap a face to score what you tried, then add a comment if you like. The best rises to the top.")
     # The list refreshes itself, except while this guest is writing a comment.
     st.fragment(board, run_every=None if st.session_state.get("commenting") else 5)()
     share()

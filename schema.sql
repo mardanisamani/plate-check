@@ -141,3 +141,28 @@ create policy "Owner uploads dish photos" on storage.objects
     and (storage.foldername(name))[1] = (select auth.uid())::text
     and (select public.tonight_is_owner())
   );
+
+-- Happy comments (score 4 or 5) can show on the big screen, without saying who wrote them.
+-- "shared" is only set when the guest was told so. Low scores always stay private.
+alter table public.tonight_votes add column if not exists shared boolean not null default false;
+
+create or replace function public.tonight_praise()
+returns table (name text, score smallint, comment text)
+language sql stable security definer set search_path = '' as $$
+  select d.name, v.score, v.comment
+  from public.tonight_votes v join public.tonight_dishes d on d.id = v.dish_id
+  where v.shared and v.score >= 4 and btrim(v.comment) <> '' and not d.hidden
+  order by v.created_at desc limit 5
+$$;
+revoke all on function public.tonight_praise() from public;
+grant execute on function public.tonight_praise() to anon, authenticated;
+
+-- Lets the owner take a comment off the big screen.
+create or replace function public.tonight_unshare(p_dish uuid, p_user uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.tonight_is_owner() then raise exception 'Owner only' using errcode = '42501'; end if;
+  update public.tonight_votes set shared = false where dish_id = p_dish and user_id = p_user;
+end $$;
+revoke all on function public.tonight_unshare(uuid, uuid) from public, anon;
+grant execute on function public.tonight_unshare(uuid, uuid) to authenticated;
