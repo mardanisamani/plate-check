@@ -1,0 +1,75 @@
+-- Plate Check: "What's good here tonight?"
+create table if not exists public.tonight_dishes (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(btrim(name)) between 2 and 60),
+  photo_path text,
+  added_by uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  hidden boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists tonight_dishes_name on public.tonight_dishes (lower(btrim(name)));
+
+create table if not exists public.tonight_votes (
+  dish_id uuid not null references public.tonight_dishes(id) on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  good boolean not null,
+  created_at timestamptz not null default now(),
+  primary key (dish_id, user_id)
+);
+
+alter table public.tonight_dishes enable row level security;
+alter table public.tonight_votes enable row level security;
+
+revoke all on public.tonight_dishes, public.tonight_votes from anon, authenticated;
+grant select on public.tonight_dishes to anon, authenticated;
+grant insert (name, photo_path) on public.tonight_dishes to authenticated;
+grant select, insert, update on public.tonight_votes to authenticated;
+
+drop policy if exists "Everyone sees visible dishes" on public.tonight_dishes;
+create policy "Everyone sees visible dishes" on public.tonight_dishes
+  for select to anon, authenticated using (not hidden);
+drop policy if exists "Guests add dishes as themselves" on public.tonight_dishes;
+create policy "Guests add dishes as themselves" on public.tonight_dishes
+  for insert to authenticated with check (
+    added_by = (select auth.uid()) and not hidden
+    and (photo_path is null or split_part(photo_path, '/', 1) = (select auth.uid())::text)
+  );
+
+drop policy if exists "Guests see their own votes" on public.tonight_votes;
+create policy "Guests see their own votes" on public.tonight_votes
+  for select to authenticated using (user_id = (select auth.uid()));
+drop policy if exists "Guests cast their own votes" on public.tonight_votes;
+create policy "Guests cast their own votes" on public.tonight_votes
+  for insert to authenticated with check (user_id = (select auth.uid()));
+drop policy if exists "Guests change their own votes" on public.tonight_votes;
+create policy "Guests change their own votes" on public.tonight_votes
+  for update to authenticated using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+-- Totals only: nobody can see how another guest voted.
+create or replace function public.tonight_board()
+returns table (id uuid, name text, photo_path text, good bigint, skip bigint)
+language sql stable security definer set search_path = '' as $$
+  select d.id, d.name, d.photo_path,
+         count(*) filter (where v.good), count(*) filter (where not v.good)
+  from public.tonight_dishes d
+  left join public.tonight_votes v on v.dish_id = d.id
+  where not d.hidden
+  group by d.id
+  order by (count(*) filter (where v.good) + 1.0) / (count(v.good) + 2.0) desc,
+           count(v.good) desc, d.created_at
+$$;
+revoke all on function public.tonight_board() from public;
+grant execute on function public.tonight_board() to anon, authenticated;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('tonight-photos', 'tonight-photos', true, 2097152, array['image/jpeg'])
+on conflict (id) do update set public = excluded.public,
+  file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Guests upload dish photos to their folder" on storage.objects;
+create policy "Guests upload dish photos to their folder" on storage.objects
+  for insert to authenticated with check (
+    bucket_id = 'tonight-photos'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  );
