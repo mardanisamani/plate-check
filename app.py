@@ -14,7 +14,7 @@ st.set_page_config(page_title="Plate Check", page_icon="🍽️",
                    layout="wide" if VIEW == "screen" else "centered")
 BUCKET = "tonight-photos"
 FACES = {1: "😖", 2: "😕", 3: "😐", 4: "🙂", 5: "😍"}
-LABELS = {1: "Never again", 2: "Meh", 3: "It's food", 4: "Would eat again", 5: "Marry me"}
+LABELS = {1: "Never again", 2: "Meh", 3: "Not bad", 4: "Would eat again", 5: "Marry me"}
 
 st.html("""<style>
 .block-container {padding-top: 2.5rem; max-width: 640px}
