@@ -154,8 +154,20 @@ def share():
         st.code(url, language=None)
 
 
+def missing_settings():
+    """Names of the Supabase settings this deployment still needs."""
+    try:
+        return [n for n in ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY") if not st.secrets.get(n)]
+    except Exception as error:
+        return [f"readable secrets ({type(error).__name__})"]
+
+
 st.title("🍽️ Plate Check")
 st.markdown("**What's good here tonight?** Tap what you tried. The best rises to the top.")
+missing = missing_settings()
+if missing:
+    st.error("Setup needed in Streamlit Secrets. Missing: " + ", ".join(missing))
+    st.stop()
 add_dish()
 board()
 share()
