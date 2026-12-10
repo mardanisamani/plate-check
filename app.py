@@ -14,6 +14,7 @@ st.set_page_config(page_title="Plate Check", page_icon="🍽️",
                    layout="wide" if VIEW == "screen" else "centered")
 BUCKET = "tonight-photos"
 FACES = {1: "😖", 2: "😕", 3: "😐", 4: "🙂", 5: "😍"}
+LABELS = {1: "Never again", 2: "Meh", 3: "It's food", 4: "Would eat again", 5: "Marry me"}
 
 st.html("""<style>
 .block-container {padding-top: 2.5rem; max-width: 640px}
@@ -77,9 +78,10 @@ def stop_commenting():
     st.session_state.redraw = True
 
 
-def comment_form(dish_id, happy):
+def comment_form(dish_id, score):
     """Optional note under the dish just scored. Only happy ones go on the big screen."""
     box = f"note{dish_id}"
+    happy = score >= 4
 
     def send():
         text = st.session_state[box].strip()
@@ -95,6 +97,7 @@ def comment_form(dish_id, happy):
                 return
         stop_commenting()
 
+    st.html(f"<b>You said: {FACES[score]} {LABELS[score]}!</b>")
     with st.form(f"form{dish_id}", border=False):
         st.text_area("💬 Add a comment (optional). " + (
             "It may show on the big screen, without your name." if happy
@@ -104,12 +107,17 @@ def comment_form(dish_id, happy):
     st.button("No thanks", key=f"no{dish_id}", on_click=stop_commenting, width="stretch")
 
 
+def nearest(average):
+    """The whole score, 1 to 5, closest to an average."""
+    return min(5, max(1, int(average + 0.5)))
+
+
 def totals(dish):
     if not dish["votes"]:
         return "No scores yet. Be the first!"
-    face = FACES[min(5, max(1, int(dish["average"] + 0.5)))]
+    face, label = FACES[nearest(dish["average"])], LABELS[nearest(dish["average"])]
     people = "1 score" if dish["votes"] == 1 else f"{dish['votes']} scores"
-    return f"{face} <b>{dish['average']:.1f}</b> out of 5 · {people}"
+    return f"{face} <b>{dish['average']:.1f}</b> {label} · {people}"
 
 
 def board():
@@ -146,8 +154,8 @@ def board():
                     st.button(f"{face} {score}", key=f"v{score}{dish['id']}",
                               on_click=vote, args=(dish["id"], score), width="stretch",
                               type="primary" if mine.get(dish["id"]) == score else "secondary")
-            if commenting == dish["id"]:
-                comment_form(dish["id"], mine.get(dish["id"], 0) >= 4)
+            if commenting == dish["id"] and dish["id"] in mine:
+                comment_form(dish["id"], mine[dish["id"]])
 
 
 def add_dish():
@@ -296,19 +304,34 @@ def screen():
         print("screen failed:", error)
         st.warning("Reconnecting to the kitchen…")
         return
+    try:
+        hot = client().rpc("tonight_hot").execute().data
+    except Exception as error:  # a missing badge shouldn't take the screen down
+        print("hot failed:", error)
+        hot = None
+    scored = [d["id"] for d in dishes if d["votes"]]
+    coldest = scored[-1] if len(scored) > 1 else None
     rows = ""
     for place, dish in enumerate(dishes, 1):
         if dish["votes"]:
-            face = FACES[min(5, max(1, int(dish["average"] + 0.5)))]
+            face = FACES[nearest(dish["average"])]
             people = "1 score" if dish["votes"] == 1 else f"{dish['votes']} scores"
             score = f"<b>{face} {dish['average']:.1f}</b><small>{people}</small>"
         else:
             score = "<small>No scores yet</small>"
-        rows += (f"<div class='row{' best' if place == 1 and dish['votes'] else ''}'>"
-                 f"<span>{place}. {escape(dish['name'])}</span><span class='score'>{score}</span></div>")
+        king = place == 1 and dish["votes"]
+        titles = [title for title, won in (
+            ("👑 King of the Table", king),
+            ("🔥 On Fire", dish["id"] == hot),
+            ("🧊 Left in the Cold", dish["id"] == coldest),
+        ) if won]
+        badge = f"<em>{' · '.join(titles)}</em>" if titles else ""
+        rows += (f"<div class='row{' best' if king else ''}'>"
+                 f"<span>{place}. {escape(dish['name'])}{badge}</span><span class='score'>{score}</span></div>")
     quotes = "".join(
         f"<p>{FACES[q['score']]} “{escape(q['comment'])}”<br><small>{escape(q['name'])}</small></p>"
         for q in praise)
+    legend = "".join(f"<div>{FACES[n]} {n} · {LABELS[n]}</div>" for n in FACES)
     url = app_url()
     code = (f"<img alt='QR code to score the food' "
             f"src='data:image/png;base64,{base64.b64encode(qr_png(url)).decode()}'>") if url else ""
@@ -324,10 +347,12 @@ def screen():
   padding:9px 14px; margin-bottom:8px; border-radius:12px; background:#FBEBD3; font-size:1.2rem; font-weight:600}}
 .row span:first-child {{overflow-wrap:anywhere}}
 .row.best {{background:#D6402B; color:#FFF9F0}}
+.row em {{display:block; font-style:normal; font-size:.95rem; font-weight:700}}
+.legend {{font-size:1.05rem; line-height:1.6; margin-bottom:12px}}
 .score {{white-space:nowrap; text-align:right}}
 .score small {{font-weight:400; margin-left:8px}}
 </style><div class="wall"><div class="side"><h1>🍽️ Plate Check</h1>
-<p><b>What's good here tonight?</b> Scan to score what you tried.</p>{code}{quotes}</div>
+<p><b>What's good here tonight?</b> Scan to score what you tried.</p>{code}<div class="legend">{legend}</div>{quotes}</div>
 <div class="list">{rows}</div></div>""")
 
 
@@ -350,6 +375,7 @@ elif VIEW == "screen":
 else:
     st.title("🍽️ Plate Check")
     st.markdown("**What's good here tonight?** Tap a face to score what you tried, then add a comment if you like. The best rises to the top.")
+    st.caption(" · ".join(f"{FACES[n]} {LABELS[n]}" for n in FACES))
     # The list refreshes itself, except while this guest is writing a comment.
     st.fragment(board, run_every=None if st.session_state.get("commenting") else 5)()
     share()

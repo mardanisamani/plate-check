@@ -166,3 +166,14 @@ begin
 end $$;
 revoke all on function public.tonight_unshare(uuid, uuid) from public, anon;
 grant execute on function public.tonight_unshare(uuid, uuid) to authenticated;
+
+-- The dish with the most new scores in the last 5 minutes ("On Fire").
+create or replace function public.tonight_hot()
+returns uuid language sql stable security definer set search_path = '' as $$
+  select v.dish_id from public.tonight_votes v
+  join public.tonight_dishes d on d.id = v.dish_id and not d.hidden
+  where v.created_at > now() - interval '5 minutes'
+  group by v.dish_id order by count(*) desc, max(v.created_at) desc limit 1
+$$;
+revoke all on function public.tonight_hot() from public;
+grant execute on function public.tonight_hot() to anon, authenticated;
