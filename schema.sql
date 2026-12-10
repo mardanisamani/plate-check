@@ -73,3 +73,26 @@ create policy "Guests upload dish photos to their folder" on storage.objects
     bucket_id = 'tonight-photos'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
+
+-- Scores from 1 to 5. Early Good / Skip votes count as 4 and 2.
+alter table public.tonight_votes add column if not exists score smallint check (score between 1 and 5);
+alter table public.tonight_votes alter column good drop not null;
+
+-- Ranked by average, with a small pull toward 3 so one vote can't beat many.
+create or replace function public.tonight_scores()
+returns table (id uuid, name text, photo_path text, votes bigint, average numeric)
+language sql stable security definer set search_path = '' as $$
+  with s as (
+    select v.dish_id, coalesce(v.score, case when v.good then 4 else 2 end) as score
+    from public.tonight_votes v
+  )
+  select d.id, d.name, d.photo_path, count(s.score), round(avg(s.score), 1)
+  from public.tonight_dishes d
+  left join s on s.dish_id = d.id
+  where not d.hidden
+  group by d.id
+  order by (coalesce(sum(s.score), 0) + 6.0) / (count(s.score) + 2) desc,
+           count(s.score) desc, d.created_at
+$$;
+revoke all on function public.tonight_scores() from public;
+grant execute on function public.tonight_scores() to anon, authenticated;

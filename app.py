@@ -10,6 +10,7 @@ from supabase import create_client
 
 st.set_page_config(page_title="Plate Check", page_icon="🍽️", layout="centered")
 BUCKET = "tonight-photos"
+FACES = {1: "😖", 2: "😕", 3: "😐", 4: "🙂", 5: "😍"}
 
 st.html("""<style>
 .block-container {padding-top: 2.5rem; max-width: 640px}
@@ -18,6 +19,10 @@ st.html("""<style>
 .hero h2 {color:#FFF9F0; margin:4px 0; padding:0; font-size:2rem; overflow-wrap:anywhere}
 .dish {font-size:1.15rem; font-weight:700; overflow-wrap:anywhere}
 .count {opacity:.75; font-size:.9rem}
+[class*="st-key-faces"] {flex-wrap:nowrap; gap:6px}
+[class*="st-key-faces"] > div {flex:1 1 0; min-width:0}
+[class*="st-key-faces"] button {padding:6px 0; min-height:52px}
+[class*="st-key-faces"] button p {font-size:1.15rem; white-space:nowrap}
 </style>""")
 
 
@@ -50,31 +55,30 @@ def shrink(upload):
     return out.getvalue()
 
 
-def vote(dish_id, good):
+def vote(dish_id, score):
     try:
         uid = guest_id()  # sign in before building the request
         client().table("tonight_votes").upsert(
-            {"dish_id": dish_id, "user_id": uid, "good": good}
+            {"dish_id": dish_id, "user_id": uid, "score": score}
         ).execute()
-        st.session_state.setdefault("mine", {})[dish_id] = good
+        st.session_state.setdefault("mine", {})[dish_id] = score
     except Exception as error:
         print("vote failed:", error)
         st.toast("That vote didn't save. Please tap again.", icon="⚠️")
 
 
 def totals(dish):
-    count = dish["good"] + dish["skip"]
-    if not count:
-        return "No votes yet. Be the first!"
-    if count == 1:
-        return "1 person says it's good" if dish["good"] else "1 person says skip it"
-    return f"{dish['good']} of {count} people say it's good"
+    if not dish["votes"]:
+        return "No scores yet. Be the first!"
+    face = FACES[min(5, max(1, int(dish["average"] + 0.5)))]
+    people = "1 score" if dish["votes"] == 1 else f"{dish['votes']} scores"
+    return f"{face} <b>{dish['average']:.1f}</b> out of 5 · {people}"
 
 
 @st.fragment(run_every=5)
 def board():
     try:
-        dishes = client().rpc("tonight_board").execute().data
+        dishes = client().rpc("tonight_scores").execute().data
     except Exception as error:
         print("board failed:", error)
         st.warning("Reconnecting to the kitchen…")
@@ -83,7 +87,7 @@ def board():
         st.info("Nothing on the table yet. Add the first thing you see!")
         return
     top = dishes[0]
-    if top["good"]:
+    if top["votes"] and top["average"] >= 3:
         st.html(f"<div class='hero'><small>Get this first</small>"
                 f"<h2>{escape(top['name'])}</h2>{totals(top)}</div>")
     mine = st.session_state.get("mine", {})
@@ -93,14 +97,11 @@ def board():
                 st.image(photo_url(dish["photo_path"]), width="stretch")
             st.html(f"<div class='dish'>{place}. {escape(dish['name'])}</div>"
                     f"<div class='count'>{totals(dish)}</div>")
-            choice = mine.get(dish["id"])
-            buttons = st.container(horizontal=True)
-            buttons.button("😋 Good", key=f"g{dish['id']}", on_click=vote,
-                           args=(dish["id"], True), width="stretch",
-                       type="primary" if choice is True else "secondary")
-            buttons.button("🙅 Skip it", key=f"s{dish['id']}", on_click=vote,
-                      args=(dish["id"], False), width="stretch",
-                      type="primary" if choice is False else "secondary")
+            with st.container(horizontal=True, key=f"faces{dish['id']}"):
+                for score, face in FACES.items():
+                    st.button(f"{face} {score}", key=f"v{score}{dish['id']}",
+                              on_click=vote, args=(dish["id"], score), width="stretch",
+                              type="primary" if mine.get(dish["id"]) == score else "secondary")
 
 
 def add_dish():
@@ -139,7 +140,7 @@ def add_dish():
         except Exception as error:
             print("add failed:", error)
             if getattr(error, "code", "") == "23505":
-                st.info("That one is already on the list. Give it a vote!")
+                st.info("That one is already on the list. Give it a score!")
             else:
                 st.error("That didn't save. Please try again.")
 
@@ -164,7 +165,7 @@ def missing_settings():
 
 
 st.title("🍽️ Plate Check")
-st.markdown("**What's good here tonight?** Tap what you tried. The best rises to the top.")
+st.markdown("**What's good here tonight?** Score what you tried from 1 to 5. The best rises to the top.")
 missing = missing_settings()
 if missing:
     st.error("Setup needed in Streamlit Secrets. Missing: " + ", ".join(missing))
