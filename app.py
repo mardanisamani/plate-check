@@ -66,8 +66,9 @@ def totals(dish):
     count = dish["good"] + dish["skip"]
     if not count:
         return "No votes yet. Be the first!"
-    people = "person" if count == 1 else "people"
-    return f"{dish['good']} of {count} {people} say it's good"
+    if count == 1:
+        return "1 person says it's good" if dish["good"] else "1 person says skip it"
+    return f"{dish['good']} of {count} people say it's good"
 
 
 @st.fragment(run_every=5)
