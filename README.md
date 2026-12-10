@@ -1,5 +1,7 @@
 # 🍽️ Plate Check
 
+### Don't trust the menu. Trust the room.
+
 **What's good here tonight?** Score what you tried from 1 to 5, and the best food and drinks in the room rise to the top, live.
 
 Built at Supabase Builder Day Toronto, December 10, 2026.

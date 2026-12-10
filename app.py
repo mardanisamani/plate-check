@@ -18,7 +18,11 @@ LABELS = {1: "Never again", 2: "Meh", 3: "Not bad", 4: "Would eat again", 5: "Ma
 ON_SCREEN = {1, 4, 5}  # comments with these scores can show on the big screen
 
 st.html("""<style>
-.block-container {padding-top: 2.5rem; max-width: 640px}
+.block-container {padding-top: 4.5rem; max-width: 640px}
+.banner {background:linear-gradient(120deg,#2B1D14 0%,#7A2417 55%,#F08A24 130%); color:#FFF9F0;
+  border-radius:20px; padding:18px 22px}
+.banner h1 {color:#FFF9F0; margin:0; padding:0; font-size:2.5rem; line-height:1.1; font-weight:900; letter-spacing:-.02em}
+.banner p {margin:8px 0 0; font-size:1.15rem; line-height:1.3; font-weight:600; color:#FFD9A0}
 .hero {background:#D6402B; color:#FFF9F0; border-radius:20px; padding:22px 24px}
 .hero small {text-transform:uppercase; letter-spacing:.08em; opacity:.9}
 .hero h2 {color:#FFF9F0; margin:4px 0; padding:0; font-size:2rem; overflow-wrap:anywhere}
@@ -29,6 +33,10 @@ st.html("""<style>
 [class*="st-key-faces"] button {padding:6px 0; min-height:52px}
 [class*="st-key-faces"] button p {font-size:1.15rem; white-space:nowrap}
 </style>""")
+
+
+BANNER = ("<div class='banner'><h1>🍽️ Plate Check</h1>"
+          "<p>Don't trust the menu. Trust the room.</p></div>")
 
 
 def client():
@@ -368,9 +376,11 @@ def screen():
 .stApp .block-container {{max-width:none !important; padding:4.5rem 2.5rem 1rem !important}}
 .wall {{display:flex; gap:28px; flex-wrap:wrap}}
 .side {{flex:1 1 220px; max-width:340px}}
-.side h1 {{font-size:2.6rem; margin:0; padding:0}}
+.side .banner h1 {{font-size:2.1rem}}
+.side .banner {{margin-bottom:12px}}
 .side img {{width:100%; max-width:280px; border-radius:16px; margin:12px 0}}
-.side p {{font-size:1.1rem; overflow-wrap:anywhere}}
+.side > p {{font-size:1.1rem; margin:0}}
+.note p {{overflow-wrap:anywhere}}
 .list {{flex:3 1 320px; columns:2 270px; column-gap:24px}}
 .row {{break-inside:avoid; display:flex; justify-content:space-between; align-items:center; gap:12px;
   padding:9px 14px; margin-bottom:8px; border-radius:12px; background:#FBEBD3; font-size:1.2rem; font-weight:600}}
@@ -388,7 +398,7 @@ def screen():
 .score {{white-space:nowrap; text-align:right}}
 .score small {{font-weight:400; margin-left:8px}}
 @media (max-width:1500px) {{.list {{columns:2 235px; column-gap:12px}} .row {{font-size:.92rem; padding:5px 10px; margin-bottom:5px}} .row em {{font-size:.8rem}}}}
-</style><div class="wall"><div class="side"><h1>🍽️ Plate Check</h1>
+</style><div class="wall"><div class="side">{BANNER}
 <p><b>What's good here tonight?</b> Scan to score what you tried.</p>{code}<div class="legend">{legend}</div></div>
 <div class="list">{rows}</div>
 <div class="side"><div class="note happy"><h3>😍 Happy plates</h3>{happy}</div>
@@ -412,7 +422,7 @@ if VIEW == "owner":
 elif VIEW == "screen":
     screen()
 else:
-    st.title("🍽️ Plate Check")
+    st.html(BANNER)
     st.markdown("**What's good here tonight?** Tap a face to score what you tried, then add a comment if you like. The best rises to the top.")
     st.caption(" · ".join(f"{FACES[n]} {LABELS[n]}" for n in FACES))
     # The list refreshes itself, except while this guest is writing a comment.
