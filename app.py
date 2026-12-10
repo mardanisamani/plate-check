@@ -349,10 +349,14 @@ def screen():
         badge = f"<em>{' · '.join(titles)}</em>" if titles else ""
         rows += (f"<div class='row{' best' if king else ''}'>"
                  f"<span>{place}. {escape(dish['name'])}{badge}</span><span class='score'>{score}</span></div>")
+    # The screen redraws every 5 seconds, so each redraw moves on to the next comment.
+    turn = st.session_state.turn = st.session_state.get("turn", -1) + 1
+
     def quotes(notes, empty):
-        return "".join(
-            f"<p>{FACES[q['score']]} “{escape(q['comment'])}”<br><small>{escape(q['name'])}</small></p>"
-            for q in notes) or f"<p><small>{empty}</small></p>"
+        if not notes:
+            return f"<p><small>{empty}</small></p>"
+        q = notes[turn % len(notes)]
+        return f"<p>{FACES[q['score']]} “{escape(q['comment'])}”<br><small>{escape(q['name'])}</small></p>"
 
     happy = quotes([q for q in wall if q["score"] >= 4], "Loved something? Scan and tell everyone.")
     roast = quotes([q for q in wall if q["score"] == 1], "Nobody has roasted the food. Yet.")
@@ -375,7 +379,8 @@ def screen():
 .row em {{display:block; font-style:normal; font-size:.95rem; font-weight:700}}
 .note {{border-radius:16px; padding:14px 16px; margin-bottom:16px}}
 .note h3 {{margin:0 0 6px; padding:0; font-size:1.4rem}}
-.note p {{margin:0 0 8px; font-size:1.05rem; line-height:1.3}}
+.note {{min-height:170px}}
+.note p {{margin:0; font-size:1.3rem; line-height:1.3}}
 .happy {{background:#DDF3E4}}
 .roast {{background:#2B1D14; color:#FFF9F0}}
 .roast h3 {{color:#FFF9F0}}

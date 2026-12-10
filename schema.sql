@@ -188,7 +188,7 @@ language sql stable security definer set search_path = '' as $$
            row_number() over (partition by v.score = 1 order by v.created_at desc) as n
     from public.tonight_votes v join public.tonight_dishes d on d.id = v.dish_id
     where v.shared and v.score in (1, 4, 5) and btrim(v.comment) <> '' and not d.hidden
-  ) r where r.n <= 4 order by r.created_at desc
+  ) r where r.n <= 20 order by r.created_at desc
 $$;
 revoke all on function public.tonight_wall() from public;
 grant execute on function public.tonight_wall() to anon, authenticated;
