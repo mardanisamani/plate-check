@@ -78,30 +78,47 @@ def stop_commenting():
     st.session_state.redraw = True
 
 
+def start_commenting(dish_id):
+    st.session_state.commenting = dish_id
+    st.session_state.redraw = True
+
+
 def comment_form(dish_id, score):
-    """Optional note under the dish just scored. Only happy ones go on the big screen."""
-    box = f"note{dish_id}"
-    happy = score >= 4
+    """Optional note for a dish. Only happy ones can go on the big screen."""
+    box, pick = f"note{dish_id}", f"pick{dish_id}"
 
     def send():
         text = st.session_state[box].strip()
-        if text:
+        final = score or st.session_state.get(pick)
+        if not final:
+            st.toast("Pick a face for your score too, then send.", icon="👆")
+            return
+        if text or not score:
+            row = {"dish_id": dish_id, "score": final}
+            if text:
+                row |= {"comment": text, "shared": final >= 4}
             try:
-                uid = guest_id()
-                client().table("tonight_votes").update({"comment": text, "shared": happy}).eq(
-                    "dish_id", dish_id).eq("user_id", uid).execute()
-                st.toast("Thanks for your comment!", icon="💌")
+                row["user_id"] = guest_id()
+                client().table("tonight_votes").upsert(row).execute()
+                st.session_state.setdefault("mine", {})[dish_id] = final
+                st.toast("Thanks for your comment!" if text else "Score saved!", icon="💌")
             except Exception as error:
                 print("comment failed:", error)
                 st.toast("Your comment didn't send. Please try again.", icon="⚠️")
                 return
         stop_commenting()
 
-    st.html(f"<b>You said: {FACES[score]} {LABELS[score]}!</b>")
+    if score:
+        st.html(f"<b>You said: {FACES[score]} {LABELS[score]}!</b>")
+        privacy = ("It may show on the big screen, without your name." if score >= 4
+                   else "Only the owner will see it.")
+    else:
+        privacy = "With a 4 or 5 it may show on the big screen, without your name. Lower scores stay private."
     with st.form(f"form{dish_id}", border=False):
-        st.text_area("💬 Add a comment (optional). " + (
-            "It may show on the big screen, without your name." if happy
-            else "Only the owner will see it."), key=box,
+        if not score:
+            st.radio("Your score", list(FACES), index=None, horizontal=True, key=pick,
+                     format_func=lambda n: f"{FACES[n]} {n}")
+        st.text_area(f"💬 Your comment (optional). {privacy}", key=box,
                      max_chars=300, height=80, placeholder="Too salty, loved the crust…")
         st.form_submit_button("Send comment", on_click=send, type="primary", width="stretch")
     st.button("No thanks", key=f"no{dish_id}", on_click=stop_commenting, width="stretch")
@@ -154,8 +171,11 @@ def board():
                     st.button(f"{face} {score}", key=f"v{score}{dish['id']}",
                               on_click=vote, args=(dish["id"], score), width="stretch",
                               type="primary" if mine.get(dish["id"]) == score else "secondary")
-            if commenting == dish["id"] and dish["id"] in mine:
-                comment_form(dish["id"], mine[dish["id"]])
+            if commenting == dish["id"]:
+                comment_form(dish["id"], mine.get(dish["id"]))
+            else:
+                st.button("💬 Add a comment", key=f"c{dish['id']}", width="stretch",
+                          on_click=start_commenting, args=(dish["id"],))
 
 
 def add_dish():
