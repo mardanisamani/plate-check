@@ -4,7 +4,13 @@
 
 Built at Supabase Builder Day Toronto, December 10, 2026.
 
-**[Open the app](https://mardanisamani-plate-check-app-dcz42n.streamlit.app)** · **[Open the big screen](https://mardanisamani-plate-check-app-dcz42n.streamlit.app/?view=screen)**
+## 👉 [Vote here: score the food](https://mardanisamani-plate-check-app-dcz42n.streamlit.app)
+
+No sign-up. Open the link, tap a face, and add a comment if you like:
+
+https://mardanisamani-plate-check-app-dcz42n.streamlit.app
+
+📺 **[See the live ranking on the big screen](https://mardanisamani-plate-check-app-dcz42n.streamlit.app/?view=screen)**
 
 ## Why
 
