@@ -96,3 +96,48 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.tonight_scores() from public;
 grant execute on function public.tonight_scores() to anon, authenticated;
+
+-- Owner-only menu, and comments that only the owner can read.
+create table if not exists public.tonight_owners (
+  user_id uuid primary key references auth.users(id) on delete cascade
+);
+alter table public.tonight_owners enable row level security;
+revoke all on public.tonight_owners from anon, authenticated;
+
+create or replace function public.tonight_is_owner()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.tonight_owners where user_id = auth.uid())
+$$;
+revoke all on function public.tonight_is_owner() from public, anon;
+grant execute on function public.tonight_is_owner() to authenticated;
+
+-- Make yourself the owner (run once in the SQL editor with your own email):
+-- insert into public.tonight_owners (user_id) select id from auth.users where email = 'you@example.com';
+
+alter table public.tonight_votes add column if not exists comment text
+  check (char_length(comment) <= 300);
+drop policy if exists "Owner reads every score and comment" on public.tonight_votes;
+create policy "Owner reads every score and comment" on public.tonight_votes
+  for select to authenticated using ((select public.tonight_is_owner()));
+
+drop policy if exists "Guests add dishes as themselves" on public.tonight_dishes;
+drop policy if exists "Owner adds dishes" on public.tonight_dishes;
+create policy "Owner adds dishes" on public.tonight_dishes
+  for insert to authenticated with check ((select public.tonight_is_owner()));
+drop policy if exists "Owner sees hidden dishes" on public.tonight_dishes;
+create policy "Owner sees hidden dishes" on public.tonight_dishes
+  for select to authenticated using ((select public.tonight_is_owner()));
+drop policy if exists "Owner hides dishes" on public.tonight_dishes;
+create policy "Owner hides dishes" on public.tonight_dishes
+  for update to authenticated using ((select public.tonight_is_owner()))
+  with check ((select public.tonight_is_owner()));
+grant update (hidden) on public.tonight_dishes to authenticated;
+
+drop policy if exists "Guests upload dish photos to their folder" on storage.objects;
+drop policy if exists "Owner uploads dish photos" on storage.objects;
+create policy "Owner uploads dish photos" on storage.objects
+  for insert to authenticated with check (
+    bucket_id = 'tonight-photos'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+    and (select public.tonight_is_owner())
+  );

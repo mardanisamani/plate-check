@@ -62,9 +62,41 @@ def vote(dish_id, score):
             {"dish_id": dish_id, "user_id": uid, "score": score}
         ).execute()
         st.session_state.setdefault("mine", {})[dish_id] = score
+        st.session_state.commenting = dish_id
+        st.session_state.redraw = True
     except Exception as error:
         print("vote failed:", error)
-        st.toast("That vote didn't save. Please tap again.", icon="⚠️")
+        st.toast("That score didn't save. Please tap again.", icon="⚠️")
+
+
+def stop_commenting():
+    st.session_state.commenting = None
+    st.session_state.redraw = True
+
+
+def comment_form(dish_id):
+    """Optional note under the dish just scored. Only the owner can read it."""
+    box = f"note{dish_id}"
+
+    def send():
+        text = st.session_state[box].strip()
+        if text:
+            try:
+                uid = guest_id()
+                client().table("tonight_votes").update({"comment": text}).eq(
+                    "dish_id", dish_id).eq("user_id", uid).execute()
+                st.toast("Thanks! Your comment was sent privately.", icon="💌")
+            except Exception as error:
+                print("comment failed:", error)
+                st.toast("Your comment didn't send. Please try again.", icon="⚠️")
+                return
+        stop_commenting()
+
+    with st.form(f"form{dish_id}", border=False):
+        st.text_area("Score saved! Want to say why? (only the owner sees this)", key=box,
+                     max_chars=300, height=80, placeholder="Too salty, loved the crust…")
+        st.form_submit_button("Send comment", on_click=send, type="primary", width="stretch")
+    st.button("No thanks", key=f"no{dish_id}", on_click=stop_commenting, width="stretch")
 
 
 def totals(dish):
@@ -75,8 +107,10 @@ def totals(dish):
     return f"{face} <b>{dish['average']:.1f}</b> out of 5 · {people}"
 
 
-@st.fragment(run_every=5)
 def board():
+    if st.session_state.pop("redraw", False):
+        st.rerun(scope="app")
+    commenting = st.session_state.get("commenting")
     try:
         dishes = client().rpc("tonight_scores").execute().data
     except Exception as error:
@@ -84,8 +118,13 @@ def board():
         st.warning("Reconnecting to the kitchen…")
         return
     if not dishes:
-        st.info("Nothing on the table yet. Add the first thing you see!")
+        st.info("The menu is on its way. Check back in a minute!")
         return
+    if commenting:  # keep the order still while someone is typing
+        places = st.session_state.get("places", {})
+        dishes.sort(key=lambda d: places.get(d["id"], len(places)))
+    else:
+        st.session_state.places = {d["id"]: n for n, d in enumerate(dishes)}
     top = dishes[0]
     if top["votes"] and top["average"] >= 3:
         st.html(f"<div class='hero'><small>Get this first</small>"
@@ -102,47 +141,112 @@ def board():
                     st.button(f"{face} {score}", key=f"v{score}{dish['id']}",
                               on_click=vote, args=(dish["id"], score), width="stretch",
                               type="primary" if mine.get(dish["id"]) == score else "secondary")
+            if commenting == dish["id"]:
+                comment_form(dish["id"])
 
 
 def add_dish():
-    with st.expander("➕ Add something you see"):
-        with st.form("add", clear_on_submit=True):
-            name = st.text_input("What is it?", max_chars=60, placeholder="Margherita pizza")
-            photo = st.file_uploader("Photo (optional, everyone will see it)",
-                                     type=["jpg", "jpeg", "png", "webp"])
-            sent = st.form_submit_button("Add it", type="primary", width="stretch")
-        if not sent:
-            return
-        name = " ".join(name.split())
-        if len(name) < 2:
-            st.error("Give it a name first.")
-            return
+    with st.form("add", clear_on_submit=True):
+        name = st.text_input("Dish or drink", max_chars=60, placeholder="🍕 Margherita pizza")
+        photo = st.file_uploader("Photo (optional, guests will see it)",
+                                 type=["jpg", "jpeg", "png", "webp"])
+        sent = st.form_submit_button("Add to the menu", type="primary", width="stretch")
+    if not sent:
+        return
+    name = " ".join(name.split())
+    if len(name) < 2:
+        st.error("Give it a name first.")
+        return
+    path = None
+    if photo:
         try:
-            uid = guest_id()
+            path = f"{st.session_state.owner}/{uuid.uuid4()}.jpg"
+            client().storage.from_(BUCKET).upload(
+                path, shrink(photo), {"content-type": "image/jpeg"})
         except Exception as error:
-            print("sign-in failed:", error)
-            st.error("Couldn't connect. Please try again in a moment.")
-            return
-        path = None
-        if photo:
-            try:
-                path = f"{uid}/{uuid.uuid4()}.jpg"
-                client().storage.from_(BUCKET).upload(
-                    path, shrink(photo), {"content-type": "image/jpeg"})
-            except Exception as error:
-                print("photo failed:", error)
-                path = None
-                st.warning("The photo didn't upload, so I'm adding it without one.")
-        try:
-            client().table("tonight_dishes").insert(
-                {"name": name, "photo_path": path}, returning="minimal").execute()
-            st.success(f"{name} is on the list!")
-        except Exception as error:
-            print("add failed:", error)
-            if getattr(error, "code", "") == "23505":
-                st.info("That one is already on the list. Give it a score!")
-            else:
-                st.error("That didn't save. Please try again.")
+            print("photo failed:", error)
+            path = None
+            st.warning("The photo didn't upload, so I'm adding it without one.")
+    try:
+        client().table("tonight_dishes").insert(
+            {"name": name, "photo_path": path}, returning="minimal").execute()
+        st.success(f"{name} is on the menu!")
+    except Exception as error:
+        print("add failed:", error)
+        if getattr(error, "code", "") == "23505":
+            st.info("That one is already on the menu.")
+        else:
+            st.error("That didn't save. Please try again.")
+
+
+def set_hidden(dish_id, hidden):
+    try:
+        client().table("tonight_dishes").update({"hidden": hidden}).eq("id", dish_id).execute()
+    except Exception as error:
+        print("hide failed:", error)
+        st.toast("That didn't save. Please try again.", icon="⚠️")
+
+
+def owner_login():
+    with st.form("login"):
+        email = st.text_input("Email")
+        password = st.text_input("Password", type="password")
+        sent = st.form_submit_button("Log in", type="primary", width="stretch")
+    if not sent:
+        return
+    try:
+        user = client().auth.sign_in_with_password({"email": email.strip(), "password": password}).user
+        if client().rpc("tonight_is_owner").execute().data is True:
+            st.session_state.owner = user.id
+            st.rerun()
+        st.session_state.pop("sb")
+        st.error("This account isn't the owner.")
+    except Exception as error:
+        print("login failed:", type(error).__name__)
+        st.error("That login didn't work. Check the email and password.")
+
+
+@st.fragment(run_every=10)
+def owner_comments():
+    try:
+        notes = client().table("tonight_votes").select(
+            "score, comment, tonight_dishes(name)").not_.is_("comment", "null").order(
+            "created_at", desc=True).limit(200).execute().data
+    except Exception as error:
+        print("comments failed:", error)
+        st.warning("Couldn't load comments. Trying again…")
+        return
+    for title, group in (
+        ("Needs attention", [n for n in notes if (n["score"] or 3) <= 2]),
+        ("Everything else", [n for n in notes if (n["score"] or 3) > 2]),
+    ):
+        st.subheader(f"{title} ({len(group)})")
+        for note in group:
+            with st.container(border=True):
+                st.html(f"<div class='dish'>{FACES.get(note['score'], '')} "
+                        f"{escape(note['tonight_dishes']['name'])}</div>{escape(note['comment'])}")
+
+
+def owner_menu():
+    add_dish()
+    for dish in client().table("tonight_dishes").select("id, name, hidden").order(
+            "created_at").execute().data:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.write(dish["name"] + (" (hidden)" if dish["hidden"] else ""))
+            st.button("Show" if dish["hidden"] else "Hide", key=f"h{dish['id']}",
+                      on_click=set_hidden, args=(dish["id"], not dish["hidden"]))
+
+
+def owner_page():
+    st.title("🍽️ Plate Check owner")
+    if "owner" not in st.session_state:
+        owner_login()
+        return
+    comments, menu = st.tabs(["💬 Comments", "📋 Menu"])
+    with comments:
+        owner_comments()
+    with menu:
+        owner_menu()
 
 
 def share():
@@ -164,12 +268,15 @@ def missing_settings():
         return [f"readable secrets ({type(error).__name__})"]
 
 
-st.title("🍽️ Plate Check")
-st.markdown("**What's good here tonight?** Score what you tried from 1 to 5. The best rises to the top.")
 missing = missing_settings()
 if missing:
     st.error("Setup needed in Streamlit Secrets. Missing: " + ", ".join(missing))
     st.stop()
-add_dish()
-board()
-share()
+if st.query_params.get("view") == "owner":
+    owner_page()
+else:
+    st.title("🍽️ Plate Check")
+    st.markdown("**What's good here tonight?** Score what you tried from 1 to 5. The best rises to the top.")
+    # The list refreshes itself, except while this guest is writing a comment.
+    st.fragment(board, run_every=None if st.session_state.get("commenting") else 5)()
+    share()
